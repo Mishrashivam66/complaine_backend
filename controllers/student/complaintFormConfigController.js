@@ -4,6 +4,7 @@ const mongoose = require("mongoose");
 
 const Hostel = require("../../models/Hostel");
 const Category = require("../../models/Category");
+const User = require("../../models/User");
 
 // =====================================================
 // COMMON HELPERS
@@ -28,7 +29,7 @@ const sortByName = (a, b) =>
   });
 
 // =====================================================
-// UNIQUE CATEGORY / LOCATION NAMES
+// UNIQUE NAMES
 // =====================================================
 
 function uniqueNames(values) {
@@ -59,9 +60,6 @@ function uniqueNames(values) {
 
 // =====================================================
 // HOSTEL CODE SUPPORT
-//
-// NEW: hostelCode = H1
-// OLD: hostelName = Boys Hostel H1
 // =====================================================
 
 function getHostelCode(hostel) {
@@ -79,10 +77,35 @@ function getHostelCode(hostel) {
 }
 
 // =====================================================
-// GET ADMIN COLLECTION
-//
-// First use registered Mongoose model.
-// Otherwise locate the existing MongoDB collection.
+// NEW: HOSTEL MATCHING FOR WARDEN
+// =====================================================
+
+function normalizeHostel(value) {
+  const raw = text(value);
+
+  const codeMatch = raw.match(/(?:^|[^A-Z0-9])(H\d+[A-Z]?)(?=$|[^A-Z0-9])/i);
+
+  if (codeMatch) {
+    return upper(codeMatch[1]);
+  }
+
+  return upper(raw)
+    .replace(/[^A-Z0-9]/g, "")
+    .replace(/^(BOYS|GIRLS|FACULTY|STAFF)?HOSTEL/, "");
+}
+
+function isWardenHostel(hostel, assignedHostel) {
+  const assigned = normalizeHostel(assignedHostel);
+
+  if (!assigned) return false;
+
+  const possibleValues = [hostel.code, hostel.name];
+
+  return possibleValues.some((value) => normalizeHostel(value) === assigned);
+}
+
+// =====================================================
+// RESOLVE ADMIN COLLECTION
 // =====================================================
 
 async function resolveCollection(modelName, candidates) {
@@ -108,7 +131,7 @@ async function resolveCollection(modelName, candidates) {
 }
 
 // =====================================================
-// LOAD ALL ADMIN-CREATED FORM DATA
+// SHARED ADMIN-CREATED CATALOG
 // =====================================================
 
 async function loadComplaintFormCatalog() {
@@ -117,10 +140,6 @@ async function loadComplaintFormCatalog() {
   if (!db) {
     throw new Error("MongoDB is not connected");
   }
-
-  // ===================================================
-  // FIND ADMIN COLLECTIONS
-  // ===================================================
 
   const [blockCollection, otherCollection] = await Promise.all([
     resolveCollection("Block", [
@@ -141,14 +160,6 @@ async function loadComplaintFormCatalog() {
     throw new Error("Admin Academic Block collection not found");
   }
 
-  // ===================================================
-  // ACTIVE FILTER
-  //
-  // Hostel uses same active rules as Admin:
-  // isActive != false
-  // isDeleted != true
-  // ===================================================
-
   const activeHostelQuery = {
     isActive: { $ne: false },
     isDeleted: { $ne: true },
@@ -158,10 +169,6 @@ async function loadComplaintFormCatalog() {
     ...activeHostelQuery,
     isArchived: { $ne: true },
   };
-
-  // ===================================================
-  // FETCH ALL MASTER RECORDS
-  // ===================================================
 
   const [hostelDocs, blockDocs, otherDocs, categoryDocs] = await Promise.all([
     Hostel.find(activeHostelQuery)
@@ -181,7 +188,7 @@ async function loadComplaintFormCatalog() {
   ]);
 
   // ===================================================
-  // 1. ADMIN-CREATED HOSTELS
+  // ADMIN-CREATED HOSTELS
   // ===================================================
 
   const hostels = hostelDocs
@@ -199,14 +206,11 @@ async function loadComplaintFormCatalog() {
 
       totalFloors: hostel.totalFloors ?? null,
     }))
-
-    // Do not hide older Hostels just because
-    // hostelCode is not separately stored.
     .filter((hostel) => hostel.id && hostel.name)
     .sort(sortByName);
 
   // ===================================================
-  // 2. ADMIN-CREATED ACADEMIC BLOCKS
+  // ADMIN-CREATED ACADEMIC BLOCKS
   // ===================================================
 
   const academicBlocks = blockDocs
@@ -230,7 +234,7 @@ async function loadComplaintFormCatalog() {
     .sort(sortByName);
 
   // ===================================================
-  // 3. ADMIN-CREATED OTHER LOCATIONS
+  // ADMIN-CREATED OTHER LOCATIONS
   // ===================================================
 
   const otherLocations = otherDocs
@@ -252,7 +256,7 @@ async function loadComplaintFormCatalog() {
     .sort(sortByName);
 
   // ===================================================
-  // 4. ADMIN-CREATED MAINTENANCE CATEGORIES
+  // ADMIN-CREATED MAINTENANCE CATEGORIES
   // ===================================================
 
   const categories = categoryDocs
@@ -278,10 +282,7 @@ async function loadComplaintFormCatalog() {
     .sort(sortByName);
 
   // ===================================================
-  // DEBUG LOGS
-  //
-  // Useful for finding why Student cannot see Hostels.
-  // Logs only counts, not Student data.
+  // DEVELOPMENT LOGS
   // ===================================================
 
   if (process.env.NODE_ENV !== "production") {
@@ -291,7 +292,7 @@ async function loadComplaintFormCatalog() {
       totalHostels = await Hostel.countDocuments({});
     }
 
-    console.log("[STUDENT COMPLAINT FORM]", {
+    console.log("[COMPLAINT FORM CATALOG]", {
       database: db.databaseName,
 
       hostelCollection: Hostel.collection.name,
@@ -310,10 +311,6 @@ async function loadComplaintFormCatalog() {
     });
   }
 
-  // ===================================================
-  // RETURN CONFIGURATION
-  // ===================================================
-
   return {
     hostels,
     academicBlocks,
@@ -323,7 +320,7 @@ async function loadComplaintFormCatalog() {
 }
 
 // =====================================================
-// GET /api/student/complaint-form-config
+// STUDENT FORM CONFIG - EXISTING
 // =====================================================
 
 async function getComplaintFormConfig(req, res) {
@@ -344,6 +341,8 @@ async function getComplaintFormConfig(req, res) {
 
     const catalog = await loadComplaintFormCatalog();
 
+    res.set("Cache-Control", "private, no-store");
+
     return res.status(200).json({
       success: true,
       ...catalog,
@@ -359,10 +358,119 @@ async function getComplaintFormConfig(req, res) {
 }
 
 // =====================================================
+// NEW: STAFF FORM CONFIG
+// =====================================================
+
+async function getStaffComplaintFormConfig(req, res) {
+  try {
+    const actorId = req.user?._id || req.user?.id;
+
+    if (!actorId || !mongoose.isValidObjectId(actorId)) {
+      return res.status(401).json({
+        success: false,
+        message: "Login required",
+      });
+    }
+
+    const user = await User.findById(actorId)
+      .select("name role assignedHostel isActive isDeleted")
+      .lean();
+
+    if (!user || user.isActive === false || user.isDeleted === true) {
+      return res.status(403).json({
+        success: false,
+        message: "Active staff account required",
+      });
+    }
+
+    const role = upper(user.role);
+
+    const allowedRoles = [
+      "MAINTENANCE_MANAGER",
+      "WARDEN",
+      "TECHNICIAN",
+      "WORKER",
+    ];
+
+    if (!allowedRoles.includes(role)) {
+      return res.status(403).json({
+        success: false,
+        message: "Staff access only",
+      });
+    }
+
+    const catalog = await loadComplaintFormCatalog();
+
+    // =====================================
+    // WARDEN: ASSIGNED HOSTEL ONLY
+    // =====================================
+
+    if (role === "WARDEN") {
+      const assignedHostel = text(user.assignedHostel);
+
+      const allowedHostels = catalog.hostels.filter((hostel) =>
+        isWardenHostel(hostel, assignedHostel),
+      );
+
+      res.set("Cache-Control", "private, no-store");
+
+      return res.status(200).json({
+        success: true,
+        role,
+        assignedHostel,
+
+        allowedLocationTypes: ["HOSTEL"],
+
+        hostels: allowedHostels,
+
+        academicBlocks: [],
+        otherLocations: [],
+
+        categories: catalog.categories,
+
+        message: !assignedHostel
+          ? "Admin must assign a hostel before complaints can be created"
+          : allowedHostels.length === 0
+            ? "Assigned hostel not found in active Admin locations"
+            : "",
+      });
+    }
+
+    // =====================================
+    // MAINTENANCE MANAGER / TECHNICIAN
+    // =====================================
+
+    // Current User schema does not define
+    // a Technician location assignment.
+    // Both roles therefore see active
+    // Admin-created locations.
+
+    res.set("Cache-Control", "private, no-store");
+
+    return res.status(200).json({
+      success: true,
+      role,
+
+      allowedLocationTypes: ["HOSTEL", "BLOCK", "OTHER"],
+
+      ...catalog,
+    });
+  } catch (error) {
+    console.error("STAFF COMPLAINT FORM CONFIG ERROR:", error);
+
+    return res.status(500).json({
+      success: false,
+      message: "Unable to load Staff complaint form options",
+    });
+  }
+}
+
+// =====================================================
 // EXPORTS
 // =====================================================
 
 module.exports = {
   getComplaintFormConfig,
+  getStaffComplaintFormConfig,
   loadComplaintFormCatalog,
 };

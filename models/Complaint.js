@@ -4,6 +4,11 @@ const mongoose = require("mongoose");
 
 // =============================================
 // AMI MAINT. — COMPLAINT MODEL
+// STUDENT + STAFF COMPLAINT SUPPORT
+// =============================================
+
+// =============================================
+// TIME VALIDATION HELPER
 // =============================================
 
 const toMinutes = (value) => {
@@ -12,8 +17,13 @@ const toMinutes = (value) => {
   }
 
   const [hours, minutes] = value.split(":").map(Number);
+
   return hours * 60 + minutes;
 };
+
+// =============================================
+// PREFERRED VISIT TIME SCHEMA
+// =============================================
 
 const preferredVisitTimeSchema = new mongoose.Schema(
   {
@@ -22,19 +32,33 @@ const preferredVisitTimeSchema = new mongoose.Schema(
       default: "",
       trim: true,
     },
+
     endTime: {
       type: String,
       default: "",
       trim: true,
     },
   },
-  { _id: false },
+  {
+    _id: false,
+  },
 );
+
+// =============================================
+// PREFERRED VISIT TIME VALIDATION
+// 10:00 AM - 5:00 PM
+// MINIMUM 2 HOURS
+// =============================================
 
 preferredVisitTimeSchema.pre("validate", function () {
   const { startTime, endTime } = this;
 
-  // Allow old complaints without preferred visit timing.
+  // Existing complaints without a visit window
+  // remain valid.
+  //
+  // Staff complaints may omit this window.
+  // Student complaint controller still requires it.
+
   if (!startTime && !endTime) {
     return;
   }
@@ -57,44 +81,77 @@ preferredVisitTimeSchema.pre("validate", function () {
   }
 });
 
+// =============================================
+// MAIN COMPLAINT SCHEMA
+// =============================================
+
 const complaintSchema = new mongoose.Schema(
   {
-    // COMPLAINT ID
+    // =========================================
+    // COMPLAINT IDENTIFICATION
+    // =========================================
+
     complaintId: {
       type: String,
       unique: true,
     },
 
-    // BASIC DETAILS
+    // =========================================
+    // BASIC COMPLAINT DETAILS
+    // =========================================
+
     title: {
       type: String,
       required: true,
       trim: true,
     },
+
     description: {
       type: String,
       required: true,
     },
 
+    // =========================================
     // HINDI TRANSLATION
+    // =========================================
+
     titleHindi: {
       type: String,
       default: "",
     },
+
     descriptionHindi: {
       type: String,
       default: "",
     },
 
+    // =========================================
     // COMPLAINT AREA
+    // =========================================
+
     complaintArea: {
       type: String,
       enum: ["HOSTEL", "DEPARTMENT", "CAMPUS"],
       default: "HOSTEL",
     },
 
-    deadline: {
-      type: Date,
+    // =========================================
+    // LOCATION DETAILS
+    // =========================================
+
+    hostel: {
+      type: String,
+      default: "",
+    },
+
+    block: {
+      type: String,
+      default: "",
+    },
+
+    roomNumber: {
+      type: String,
+      default: "",
     },
 
     floor: {
@@ -102,29 +159,39 @@ const complaintSchema = new mongoose.Schema(
       default: "",
     },
 
-    workerAssigned: {
-      type: Boolean,
-      default: false,
+    issueLocation: {
+      type: String,
+      default: "",
     },
 
-    // CATEGORY
+    // =========================================
+    // CATEGORY AND SUBCATEGORY
+    // =========================================
+
     category: {
       type: String,
       required: true,
     },
+
     subCategory: {
       type: String,
       default: "",
     },
 
+    // =========================================
     // PRIORITY
+    // =========================================
+
     priority: {
       type: String,
       enum: ["LOW", "MEDIUM", "HIGH", "URGENT"],
       default: "MEDIUM",
     },
 
+    // =========================================
     // COMPLAINT STATUS
+    // =========================================
+
     status: {
       type: String,
       enum: [
@@ -140,112 +207,165 @@ const complaintSchema = new mongoose.Schema(
       default: "PENDING",
     },
 
-    // ESCALATION
-    isEscalated: {
-      type: Boolean,
-      default: false,
-    },
-    escalationReason: {
-      type: String,
-      default: "",
-    },
-    escalatedAt: {
-      type: Date,
-      default: null,
-    },
-
-    // WORK TIMESTAMPS
-    startedAt: {
-      type: Date,
-      default: null,
-    },
-    completedAt: {
-      type: Date,
-      default: null,
-    },
-    resolvedAt: {
-      type: Date,
-      default: null,
-    },
-
-    // MAINTENANCE MANAGER
-    assignedBy: {
-      type: mongoose.Schema.Types.ObjectId,
-      ref: "User",
-      default: null,
-    },
-    assignedDepartment: {
-      type: String,
-      default: "",
-    },
-
-    // TECHNICIAN REMARKS
-    workerRemarks: {
-      type: String,
-      default: "",
-    },
-
-    // MATERIAL MANAGEMENT
-    materialRequired: {
-      type: Boolean,
-      default: false,
-    },
-    materialDecision: {
-      type: String,
-      enum: ["PENDING", "REQUIRED", "NOT_REQUIRED"],
-      default: "PENDING",
-    },
-
+    // =========================================
     // COMPLAINT CREATOR
+    // STUDENT + STAFF SUPPORT
+    // =========================================
+
     createdBy: {
       type: mongoose.Schema.Types.ObjectId,
       ref: "User",
       required: true,
     },
+
+    createdByRole: {
+      type: String,
+      enum: [
+        "STUDENT",
+        "MAINTENANCE_MANAGER",
+        "WARDEN",
+        "TECHNICIAN",
+        "WORKER",
+      ],
+      default: "STUDENT",
+      index: true,
+    },
+
+    // =========================================
+    // STUDENT REFERENCE
+    //
+    // STUDENT COMPLAINT:
+    // Student ID is required.
+    //
+    // STAFF COMPLAINT:
+    // Student ID is not required.
+    // =========================================
+
     student: {
       type: mongoose.Schema.Types.ObjectId,
       ref: "User",
-      required: true,
+      default: null,
+
+      required: function () {
+        return this.createdByRole === "STUDENT";
+      },
     },
 
+    // =========================================
     // ASSIGNED TECHNICIAN
+    // =========================================
+
     assignedTo: {
       type: mongoose.Schema.Types.ObjectId,
       ref: "User",
       default: null,
     },
 
-    // LOCATION
-    hostel: {
-      type: String,
-      default: "",
+    assignedBy: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "User",
+      default: null,
     },
-    block: {
-      type: String,
-      default: "",
-    },
-    roomNumber: {
-      type: String,
-      default: "",
-    },
-    issueLocation: {
+
+    assignedDepartment: {
       type: String,
       default: "",
     },
 
-    // LEGACY AVAILABILITY
+    workerAssigned: {
+      type: Boolean,
+      default: false,
+    },
+
+    // =========================================
+    // DEADLINE
+    // =========================================
+
+    deadline: {
+      type: Date,
+    },
+
+    // =========================================
+    // ESCALATION DETAILS
+    // =========================================
+
+    isEscalated: {
+      type: Boolean,
+      default: false,
+    },
+
+    escalationReason: {
+      type: String,
+      default: "",
+    },
+
+    escalatedAt: {
+      type: Date,
+      default: null,
+    },
+
+    // =========================================
+    // WORK TIMESTAMPS
+    // =========================================
+
+    startedAt: {
+      type: Date,
+      default: null,
+    },
+
+    completedAt: {
+      type: Date,
+      default: null,
+    },
+
+    resolvedAt: {
+      type: Date,
+      default: null,
+    },
+
+    // =========================================
+    // TECHNICIAN REMARKS
+    // =========================================
+
+    workerRemarks: {
+      type: String,
+      default: "",
+    },
+
+    // =========================================
+    // MATERIAL MANAGEMENT
+    // =========================================
+
+    materialRequired: {
+      type: Boolean,
+      default: false,
+    },
+
+    materialDecision: {
+      type: String,
+      enum: ["PENDING", "REQUIRED", "NOT_REQUIRED"],
+      default: "PENDING",
+    },
+
+    // =========================================
+    // LEGACY VISIT AVAILABILITY
+    // =========================================
+
     availableFrom: {
       type: String,
       default: "",
     },
+
     availableTo: {
       type: String,
       default: "",
     },
 
-    // LEGACY THREE-SLOT SYSTEM
-    // Retained for existing complaint compatibility.
-    // New complaints will use preferredVisitTime.
+    // =========================================
+    // LEGACY THREE-SLOT VISIT SYSTEM
+    // RETAINED FOR OLD COMPLAINTS
+    // =========================================
+
     preferredVisitSlots: [
       {
         preference: {
@@ -253,14 +373,17 @@ const complaintSchema = new mongoose.Schema(
           min: 1,
           max: 3,
         },
+
         date: {
           type: String,
           default: "",
         },
+
         startTime: {
           type: String,
           default: "",
         },
+
         endTime: {
           type: String,
           default: "",
@@ -269,70 +392,96 @@ const complaintSchema = new mongoose.Schema(
     ],
 
     // =========================================
-    // NEW — SINGLE PREFERRED VISIT WINDOW
-    // Working hours: 10 AM to 5 PM
-    // Minimum duration: 2 hours
-    // Example: 11:00 to 13:00
+    // SINGLE PREFERRED VISIT WINDOW
+    //
+    // STUDENT:
+    // Required by Student complaint controller.
+    //
+    // STAFF:
+    // Optional.
     // =========================================
+
     preferredVisitTime: {
       type: preferredVisitTimeSchema,
       default: undefined,
     },
 
+    // =========================================
     // MANAGER CONFIRMED VISIT
+    // =========================================
+
     scheduledVisit: {
       date: {
         type: String,
         default: "",
       },
+
       startTime: {
         type: String,
         default: "",
       },
+
       endTime: {
         type: String,
         default: "",
       },
+
       scheduledBy: {
         type: mongoose.Schema.Types.ObjectId,
         ref: "User",
         default: null,
       },
+
       scheduledAt: {
         type: Date,
         default: null,
       },
     },
 
-    // IMAGE
+    // =========================================
+    // COMPLAINT IMAGE
+    // =========================================
+
     image: {
       type: String,
       default: "",
     },
 
+    // =========================================
     // GENERAL REMARKS
+    // =========================================
+
     remarks: {
       type: String,
       default: "",
     },
 
+    // =========================================
     // STUDENT SATISFACTION VERIFICATION
+    //
+    // EXISTING STUDENT CONFIRMATION
+    // WORKFLOW REMAINS UNCHANGED
+    // =========================================
+
     studentVerification: {
       decision: {
         type: String,
         enum: ["SATISFIED", "NOT_SATISFIED"],
         default: undefined,
       },
+
       reason: {
         type: String,
         trim: true,
         default: "",
         maxlength: 800,
       },
+
       verifiedAt: {
         type: Date,
         default: null,
       },
+
       verifiedBy: {
         type: mongoose.Schema.Types.ObjectId,
         ref: "User",
@@ -340,32 +489,44 @@ const complaintSchema = new mongoose.Schema(
       },
     },
 
+    // =========================================
     // REOPEN MANAGEMENT
+    // =========================================
+
     reopenCount: {
       type: Number,
       default: 0,
     },
+
     reopenReason: {
       type: String,
       default: "",
     },
 
-    // CLOSURE
+    // =========================================
+    // CLOSURE DETAILS
+    // =========================================
+
     closedAt: {
       type: Date,
       default: null,
     },
 
+    // =========================================
     // STATUS HISTORY
+    // =========================================
+
     statusHistory: [
       {
         status: {
           type: String,
         },
+
         changedAt: {
           type: Date,
           default: Date.now,
         },
+
         changedBy: {
           type: mongoose.Schema.Types.ObjectId,
           ref: "User",
@@ -377,5 +538,9 @@ const complaintSchema = new mongoose.Schema(
     timestamps: true,
   },
 );
+
+// =============================================
+// EXPORT COMPLAINT MODEL
+// =============================================
 
 module.exports = mongoose.model("Complaint", complaintSchema);

@@ -3,6 +3,10 @@
 const express = require("express");
 const router = express.Router();
 
+// ==========================================
+// STUDENT COMPLAINT CONTROLLER
+// ==========================================
+
 const {
   createComplaint,
   getAllComplaints,
@@ -13,16 +17,37 @@ const {
   reopenComplaint,
 } = require("../../controllers/student/complaintController");
 
+// ==========================================
+// STAFF COMPLAINT CONTROLLER - NEW
+// ==========================================
+
+const {
+  createStaffComplaint,
+} = require("../../controllers/maintenance/staffComplaintController");
+
+// ==========================================
+// COMPLAINT FORM CONFIG
+// ==========================================
+
+const {
+  getStaffComplaintFormConfig,
+} = require("../../controllers/student/complaintFormConfigController");
+
+// ==========================================
+// AUTH MIDDLEWARE
+// ==========================================
+
 const { protect, authorizeRoles } = require("../../middleware/authMiddleware");
 
 // ==========================================
-// COMPLAINT BLOCKING MIDDLEWARE
+// STUDENT COMPLAINT ACCESS
 // ==========================================
 
 const requireStudentComplaintAccess = require("../../middleware/requireStudentComplaintAccess");
 
 // ==========================================
-// CREATE COMPLAINT
+// 1. STUDENT CREATE COMPLAINT
+// EXISTING - UNCHANGED
 // ==========================================
 
 router.post(
@@ -34,19 +59,35 @@ router.post(
 );
 
 // ==========================================
-// GET MY COMPLAINTS
+// 2. STAFF CREATE COMPLAINT - NEW
+// ==========================================
+
+router.post(
+  "/staff/create",
+  protect,
+  authorizeRoles("MAINTENANCE_MANAGER", "WARDEN", "TECHNICIAN", "WORKER"),
+  createStaffComplaint,
+);
+
+// ==========================================
+// 3. STAFF COMPLAINT FORM CONFIG
+// ==========================================
+
+router.get(
+  "/staff/form-config",
+  protect,
+  authorizeRoles("MAINTENANCE_MANAGER", "WARDEN", "TECHNICIAN", "WORKER"),
+  getStaffComplaintFormConfig,
+);
+
+// ==========================================
+// 4. GET MY COMPLAINTS
 // ==========================================
 
 router.get("/my-complaints", protect, getMyComplaints);
 
 // ==========================================
-// GET SINGLE
-// ==========================================
-
-router.get("/:id", protect, getComplaintById);
-
-// ==========================================
-// GET ALL
+// 5. GET ALL COMPLAINTS
 // ==========================================
 
 router.get(
@@ -57,7 +98,7 @@ router.get(
 );
 
 // ==========================================
-// UPDATE STATUS
+// 6. UPDATE COMPLAINT STATUS
 // ==========================================
 
 router.put(
@@ -68,7 +109,7 @@ router.put(
 );
 
 // ==========================================
-// ASSIGN COMPLAINT
+// 7. ASSIGN TECHNICIAN
 // ==========================================
 
 router.put(
@@ -79,20 +120,31 @@ router.put(
 );
 
 // ==========================================
-// REOPEN COMPLAINT
+// 8. REOPEN COMPLAINT
 // ==========================================
 
 router.put("/reopen/:id", protect, reopenComplaint);
 
 // ==========================================
-// TEST
+// 9. TEST API
 // ==========================================
 
 router.get("/test/api", (req, res) => {
-  res.json({
+  return res.status(200).json({
     success: true,
     message: "Complaint Routes Working",
   });
 });
+
+// ==========================================
+// 10. GET SINGLE COMPLAINT
+// KEEP DYNAMIC ROUTE LAST
+// ==========================================
+
+router.get("/:id", protect, getComplaintById);
+
+// ==========================================
+// EXPORT
+// ==========================================
 
 module.exports = router;
