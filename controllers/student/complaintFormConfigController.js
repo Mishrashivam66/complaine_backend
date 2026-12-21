@@ -77,7 +77,7 @@ function getHostelCode(hostel) {
 }
 
 // =====================================================
-// NEW: HOSTEL MATCHING FOR WARDEN
+// HOSTEL MATCHING FOR WARDEN
 // =====================================================
 
 function normalizeHostel(value) {
@@ -358,7 +358,9 @@ async function getComplaintFormConfig(req, res) {
 }
 
 // =====================================================
-// NEW: STAFF FORM CONFIG
+// STAFF FORM CONFIG
+// MAINTENANCE MANAGER / WARDEN / TECHNICIAN
+// STORE MANAGER
 // =====================================================
 
 async function getStaffComplaintFormConfig(req, res) {
@@ -385,11 +387,17 @@ async function getStaffComplaintFormConfig(req, res) {
 
     const role = upper(user.role);
 
+    // =====================================
+    // ALLOWED STAFF ROLES
+    // STORE_MANAGER ADDED
+    // =====================================
+
     const allowedRoles = [
       "MAINTENANCE_MANAGER",
       "WARDEN",
       "TECHNICIAN",
       "WORKER",
+      "STORE_MANAGER",
     ];
 
     if (!allowedRoles.includes(role)) {
@@ -416,6 +424,7 @@ async function getStaffComplaintFormConfig(req, res) {
 
       return res.status(200).json({
         success: true,
+
         role,
         assignedHostel,
 
@@ -438,17 +447,16 @@ async function getStaffComplaintFormConfig(req, res) {
 
     // =====================================
     // MAINTENANCE MANAGER / TECHNICIAN
+    // STORE MANAGER
+    //
+    // Active Admin-created campus locations.
     // =====================================
-
-    // Current User schema does not define
-    // a Technician location assignment.
-    // Both roles therefore see active
-    // Admin-created locations.
 
     res.set("Cache-Control", "private, no-store");
 
     return res.status(200).json({
       success: true,
+
       role,
 
       allowedLocationTypes: ["HOSTEL", "BLOCK", "OTHER"],

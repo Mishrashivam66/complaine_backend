@@ -14,7 +14,13 @@ const {
 // AMI MAINT. - STAFF COMPLAINT CONTROLLER
 // ==========================================
 
-const ALLOWED_ROLES = ["MAINTENANCE_MANAGER", "WARDEN", "TECHNICIAN", "WORKER"];
+const ALLOWED_ROLES = [
+  "MAINTENANCE_MANAGER",
+  "WARDEN",
+  "TECHNICIAN",
+  "WORKER",
+  "STORE_MANAGER",
+];
 
 const VALID_PRIORITIES = ["LOW", "MEDIUM", "HIGH", "URGENT"];
 
@@ -342,8 +348,7 @@ exports.createStaffComplaint = async (req, res) => {
       createdBy: creator._id,
       createdByRole: role,
 
-      // Staff complaints do not belong
-      // to a Student account.
+      // Non-student complaints do not require student ID.
       student: null,
 
       status: "PENDING",
@@ -464,7 +469,9 @@ exports.createStaffComplaint = async (req, res) => {
         ? "/maintenance/complaints"
         : role === "WARDEN"
           ? "/warden/complaints"
-          : "/technician/dashboard";
+          : role === "STORE_MANAGER"
+            ? "/store/dashboard"
+            : "/technician/dashboard";
 
     await notifySafe({
       receiver: creator._id,
@@ -530,7 +537,7 @@ exports.createStaffComplaint = async (req, res) => {
     return res.status(201).json({
       success: true,
 
-      message: "Staff complaint created successfully",
+      message: "Complaint created successfully",
 
       complaint,
     });

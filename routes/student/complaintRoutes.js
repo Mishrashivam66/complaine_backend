@@ -18,7 +18,7 @@ const {
 } = require("../../controllers/student/complaintController");
 
 // ==========================================
-// STAFF COMPLAINT CONTROLLER - NEW
+// STAFF COMPLAINT CONTROLLER
 // ==========================================
 
 const {
@@ -46,6 +46,18 @@ const { protect, authorizeRoles } = require("../../middleware/authMiddleware");
 const requireStudentComplaintAccess = require("../../middleware/requireStudentComplaintAccess");
 
 // ==========================================
+// STAFF COMPLAINT ALLOWED ROLES
+// ==========================================
+
+const STAFF_COMPLAINT_ROLES = [
+  "MAINTENANCE_MANAGER",
+  "WARDEN",
+  "TECHNICIAN",
+  "WORKER",
+  "STORE_MANAGER",
+];
+
+// ==========================================
 // 1. STUDENT CREATE COMPLAINT
 // EXISTING - UNCHANGED
 // ==========================================
@@ -59,24 +71,26 @@ router.post(
 );
 
 // ==========================================
-// 2. STAFF CREATE COMPLAINT - NEW
+// 2. STAFF CREATE COMPLAINT
+// STORE MANAGER ADDED
 // ==========================================
 
 router.post(
   "/staff/create",
   protect,
-  authorizeRoles("MAINTENANCE_MANAGER", "WARDEN", "TECHNICIAN", "WORKER"),
+  authorizeRoles(...STAFF_COMPLAINT_ROLES),
   createStaffComplaint,
 );
 
 // ==========================================
 // 3. STAFF COMPLAINT FORM CONFIG
+// STORE MANAGER ADDED
 // ==========================================
 
 router.get(
   "/staff/form-config",
   protect,
-  authorizeRoles("MAINTENANCE_MANAGER", "WARDEN", "TECHNICIAN", "WORKER"),
+  authorizeRoles(...STAFF_COMPLAINT_ROLES),
   getStaffComplaintFormConfig,
 );
 

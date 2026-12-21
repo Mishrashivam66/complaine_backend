@@ -226,6 +226,7 @@ const complaintSchema = new mongoose.Schema(
         "WARDEN",
         "TECHNICIAN",
         "WORKER",
+        "STORE_MANAGER",
       ],
       default: "STUDENT",
       index: true,
