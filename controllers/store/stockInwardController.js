@@ -157,6 +157,50 @@ function validateRows(
 }
 
 // ==========================================
+// VALIDATE MANUAL STOCK INWARD
+// EXISTING + NEW INVENTORY ITEMS
+// ==========================================
+
+function validateManualRows(rows) {
+  if (!Array.isArray(rows) || rows.length === 0) {
+    bad("At least one inventory item is required");
+  }
+
+  if (rows.length > MAX_ROWS) {
+    bad(`Maximum ${MAX_ROWS} items allowed per receipt`);
+  }
+
+  const codes = new Set();
+
+  return rows.map((row, index) => {
+    const itemCode = clean(row.itemCode).toUpperCase();
+    const quantity = parseQuantity(row.quantity, false);
+
+    if (!itemCode) {
+      bad(`Row ${index + 1}: Item Code is required`);
+    }
+
+    if (!Number.isFinite(quantity) || quantity <= 0) {
+      bad(`Row ${index + 1}: Valid incoming quantity is required`);
+    }
+
+    if (codes.has(itemCode)) {
+      bad(`Duplicate Item Code: ${itemCode}`);
+    }
+
+    codes.add(itemCode);
+
+    return {
+      itemCode,
+      itemName: clean(row.itemName),
+      category: clean(row.category),
+      unit: clean(row.unit),
+      quantity,
+      existingOnly: row.existingOnly === true,
+    };
+  });
+}
+// ==========================================
 // READ UNIVERSITY EXCEL
 // ==========================================
 // Required headers:
@@ -338,10 +382,12 @@ async function processInward({
 }) {
   const excel = source === "EXCEL";
 
-  const validRows = validateRows(rows, {
-    allowZero: excel,
-    requireCategory: !excel,
-  });
+  const validRows = excel
+    ? validateRows(rows, {
+        allowZero: true,
+        requireCategory: false,
+      })
+    : validateManualRows(rows);
 
   const session = await mongoose.startSession();
 
@@ -407,12 +453,24 @@ async function processInward({
         }).session(session);
 
         let isNewItem = false;
+        // Existing item must be present in inventory
+        if (!excel && row.existingOnly && !inventory) {
+          bad(`Existing inventory item ${row.itemCode} was not found`, 404);
+        }
 
+        // Existing inventory details are authoritative
+        if (inventory && !excel) {
+          row.itemName = inventory.itemName;
+
+          row.unit = inventory.unit;
+
+          row.category = clean(inventory.category) || UNASSIGNED_CATEGORY;
+        }
         // ==================================
         // LEGACY MATCH BY ITEM NAME
         // ==================================
 
-        if (!inventory) {
+        if (!inventory && row.itemName) {
           const nameMatches = await Inventory.find({
             itemName: row.itemName,
           })
@@ -447,6 +505,12 @@ async function processInward({
         // ==================================
 
         if (!inventory) {
+          if (!row.itemName || !row.unit || (!excel && !row.category)) {
+            bad(
+              `New item ${row.itemCode}: Description, UOM and Category are required for manual inward`,
+            );
+          }
+
           isNewItem = true;
 
           // Excel import creates an
@@ -745,15 +809,20 @@ function sendError(res, error) {
 // POST /manual
 // ==========================================
 
+// ==========================================
+// POST /manual
+// EXISTING + NEW ITEM STOCK INWARD
+// ==========================================
+
 exports.createManualInward = async (req, res) => {
   try {
+    // One Bill and GRN for all items
     const metadata = getMetadata(req.body);
 
-    const rows = validateRows(req.body.items, {
-      allowZero: false,
-      requireCategory: true,
-    });
+    // Validate Item Code and Incoming Quantity
+    const rows = validateManualRows(req.body.items);
 
+    // Duplicate receipt protection
     const importKey = keyHash(
       JSON.stringify({
         source: "MANUAL",
@@ -764,10 +833,16 @@ exports.createManualInward = async (req, res) => {
 
         grn: metadata.grnNo.toLowerCase(),
 
-        rows: rows.slice().sort((a, b) => a.itemCode.localeCompare(b.itemCode)),
+        rows: rows
+          .map((row) => ({
+            itemCode: row.itemCode,
+            quantity: row.quantity,
+          }))
+          .sort((a, b) => a.itemCode.localeCompare(b.itemCode)),
       }),
     );
 
+    // Atomic stock inward process
     const result = await processInward({
       rows,
       metadata,
