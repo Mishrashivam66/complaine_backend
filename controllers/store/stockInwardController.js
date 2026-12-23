@@ -82,14 +82,24 @@ function dateValue(value) {
   return Number.isNaN(date.getTime()) ? null : date;
 }
 
-function getMetadata(body = {}) {
+function getMetadata(body = {}, manual = false) {
   const billNo = clean(body.billNo);
   const grnNo = clean(body.grnNo);
   const vendorName = clean(body.vendorName);
   const receiptDate = dateValue(body.receiptDate);
 
-  if (!billNo || !grnNo || !vendorName || !receiptDate) {
-    bad("Bill No, GRN No, Vendor Name and valid Receipt Date are required");
+  const existingOnly =
+    manual &&
+    Array.isArray(body.items) &&
+    body.items.length > 0 &&
+    body.items.every((item) => item?.existingOnly === true);
+
+  if (!billNo || !vendorName || !receiptDate) {
+    bad("Bill Number, Vendor Name and valid Receipt Date are required");
+  }
+
+  if (!grnNo && !existingOnly) {
+    bad("GRN Number is required for new items and Excel imports");
   }
 
   return {
@@ -424,6 +434,7 @@ async function processInward({
             source,
 
             ...metadata,
+            grnNo: metadata.grnNo || inwardNo,
 
             fileName,
             quantityColumn,
@@ -451,6 +462,10 @@ async function processInward({
         let inventory = await Inventory.findOne({
           itemCode: row.itemCode,
         }).session(session);
+
+        if (!metadata.grnNo && (!inventory || inventory.isActive === false)) {
+          bad("Select an active existing item or provide a GRN Number");
+        }
 
         let isNewItem = false;
         // Existing item must be present in inventory
@@ -700,7 +715,7 @@ async function processInward({
 
               inward: inward._id,
 
-              referenceNo: metadata.grnNo,
+              referenceNo: metadata.grnNo || inwardNo,
 
               billNo: metadata.billNo,
 
@@ -817,7 +832,7 @@ function sendError(res, error) {
 exports.createManualInward = async (req, res) => {
   try {
     // One Bill and GRN for all items
-    const metadata = getMetadata(req.body);
+    const metadata = getMetadata(req.body, true);
 
     // Validate Item Code and Incoming Quantity
     const rows = validateManualRows(req.body.items);
