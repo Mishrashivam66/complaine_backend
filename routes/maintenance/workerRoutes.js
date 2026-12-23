@@ -16,6 +16,10 @@ const {
 } = require("../../controllers/maintenance/workerController");
 
 const {
+  updateAssignedTeam,
+} = require("../../controllers/maintenance/teamManagementController");
+
+const {
   getMyJobs,
 } = require("../../controllers/maintenance/technicianSelfController");
 
@@ -33,23 +37,31 @@ const managerAccess = [protect, roleMiddleware("MAINTENANCE_MANAGER")];
 const technicianAccess = [protect, roleMiddleware("TECHNICIAN")];
 
 // ======================================================
-// TECHNICIAN — OWN ASSIGNED COMPLAINTS
+// TECHNICIAN — MY JOBS
 // ======================================================
 
 router.get("/my-jobs", ...technicianAccess, getMyJobs);
 
-// Start initially assigned work
+// ======================================================
+// TECHNICIAN — START WORK
+// ======================================================
+
 router.put("/my-jobs/:complaintId/start", ...technicianAccess, startMyWork);
 
-// Start rework on a reopened complaint
+// ======================================================
+// TECHNICIAN — START REWORK
+// ======================================================
+
 router.put(
   "/my-jobs/:complaintId/start-rework",
   ...technicianAccess,
   startRework,
 );
 
-// Technician completes physical repair
-// Student YES/NO confirmation remains separate.
+// ======================================================
+// TECHNICIAN — MARK WORK DONE
+// ======================================================
+
 router.put(
   "/my-jobs/:complaintId/work-done",
   ...technicianAccess,
@@ -57,16 +69,38 @@ router.put(
 );
 
 // ======================================================
-// MAINTENANCE MANAGER ROUTES
+// MAINTENANCE MANAGER — COMPLAINTS
 // ======================================================
 
 router.get("/complaints", ...managerAccess, getComplaintsForAssignment);
 
+// ======================================================
+// MAINTENANCE MANAGER — TECHNICIAN LIST
+// ======================================================
+
 router.get("/workers", ...managerAccess, getWorkers);
+
+// ======================================================
+// INITIAL ASSIGNMENT — SINGLE / MULTIPLE
+// ======================================================
 
 router.put("/assign-worker", ...managerAccess, assignWorker);
 
+// ======================================================
+// NEW — EDIT EXISTING TECHNICIAN TEAM
+// ======================================================
+
+router.put("/team/:complaintId", ...managerAccess, updateAssignedTeam);
+
+// ======================================================
+// CREATE TECHNICIAN
+// ======================================================
+
 router.post("/create-worker", ...managerAccess, createWorker);
+
+// ======================================================
+// ACTIVATE LEGACY ACCOUNT
+// ======================================================
 
 router.put(
   "/activate-login/:id",
@@ -74,9 +108,21 @@ router.put(
   activateLegacyTechnicianLogin,
 );
 
+// ======================================================
+// UPDATE STATUS
+// ======================================================
+
 router.put("/update-status/:id", ...managerAccess, updateWorkerStatus);
 
+// ======================================================
+// UPDATE TECHNICIAN
+// ======================================================
+
 router.put("/update-worker/:id", ...managerAccess, updateWorker);
+
+// ======================================================
+// ARCHIVE TECHNICIAN
+// ======================================================
 
 router.delete("/delete-worker/:id", ...managerAccess, deleteWorker);
 

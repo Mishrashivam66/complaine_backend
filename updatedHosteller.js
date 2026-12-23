@@ -14,7 +14,7 @@ const updateStudents = async () => {
   try {
     await User.updateMany(
       {
-        role: "STUDENT",
+        role: "HOSTEL_DIRECTOR",
 
         isApproved: true,
       },

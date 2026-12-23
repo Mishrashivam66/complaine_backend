@@ -18,8 +18,8 @@ const createHostelDirector = async () => {
 
     const director = await User.create({
       name: "Hostel Director",
-      email: "hosteldirector@amity.edu",
-      password: "Director@123",
+      email: "directorhostels@gwa.amity.edu",
+      password: "HDirector@123",
       role: "HOSTEL_DIRECTOR",
       designation: "Hostel Director",
       employeeId: "HD001",
