@@ -152,7 +152,9 @@ exports.getRequests = async (req, res) => {
   try {
     const { status, requestedByRole } = req.query;
 
-    const filter = {};
+    const filter = {
+      managerApprovalStatus: "APPROVED",
+    };
 
     if (status && status !== "ALL") {
       const allowed = [
