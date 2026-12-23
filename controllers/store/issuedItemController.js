@@ -425,8 +425,15 @@ exports.issueItem = async (req, res) => {
         fail("Material request not found.", 404);
       }
 
-      const material = request.materials.id(materialItemId);
+      // Maintenance Manager approval is mandatory
+      if (request.managerApprovalStatus !== "APPROVED") {
+        fail(
+          "Maintenance Manager approval is required before issuing materials.",
+          403,
+        );
+      }
 
+      const material = request.materials.id(materialItemId);
       if (!material) {
         fail("Requested material not found.", 404);
       }
@@ -439,12 +446,26 @@ exports.issueItem = async (req, res) => {
         fail("Material must be approved before issue.", 409);
       }
 
+      const managerApproved = round(material.managerApprovedQuantity || 0);
+
       const approved = round(material.approvedQuantity || 0);
+
+      const requested = round(material.quantity || 0);
+
+      if (!validQty(managerApproved) || managerApproved > requested) {
+        fail("Valid Maintenance Manager approved quantity is required.", 409);
+      }
+
+      if (!validQty(approved) || approved > managerApproved) {
+        fail(
+          "Store approved quantity cannot exceed Maintenance Manager approved quantity.",
+          409,
+        );
+      }
 
       const alreadyIssued = round(material.issuedQuantity || 0);
 
       const remaining = round(approved - alreadyIssued);
-
       if (remaining <= 0) {
         fail("Approved material quantity has already been issued.", 409);
       }

@@ -79,7 +79,11 @@ function calculateRequestStatus(materials) {
     pending === 0 &&
     approved > 0 &&
     approved === total &&
-    items.every((m) => Number(m.approvedQuantity) >= Number(m.quantity))
+    items.every(
+      (m) =>
+        Number(m.managerApprovedQuantity) > 0 &&
+        Number(m.approvedQuantity) >= Number(m.managerApprovedQuantity),
+    )
   ) {
     return "APPROVED_BY_STORE";
   }
@@ -275,7 +279,14 @@ exports.updateMaterialStatus = async (req, res) => {
           message: "Material request not found",
         });
       }
-
+      // Maintenance Manager approval is mandatory
+      if (request.managerApprovalStatus !== "APPROVED") {
+        return res.status(403).json({
+          success: false,
+          message:
+            "Maintenance Manager approval is required before Store processing.",
+        });
+      }
       const material = request.materials.id(materialId);
 
       if (!material) {
@@ -332,12 +343,32 @@ exports.updateMaterialStatus = async (req, res) => {
       if (status === "APPROVED") {
         const requestedQuantity = Number(material.quantity);
 
+        const managerApprovedQuantity = Number(
+          material.managerApprovedQuantity || 0,
+        );
+
+        const maximumApprovedQuantity = Math.min(
+          requestedQuantity,
+          managerApprovedQuantity,
+        );
+
+        if (
+          !Number.isFinite(maximumApprovedQuantity) ||
+          maximumApprovedQuantity <= 0
+        ) {
+          return res.status(409).json({
+            success: false,
+            message:
+              "This material does not have a valid Maintenance Manager approved quantity.",
+          });
+        }
+
         // When editing without a new quantity,
         // preserve the already approved value.
         const fallbackQuantity =
           previousStatus === "APPROVED" && previousApprovedQty > 0
-            ? previousApprovedQty
-            : requestedQuantity;
+            ? Math.min(previousApprovedQty, maximumApprovedQuantity)
+            : maximumApprovedQuantity;
 
         const qty =
           approvedQuantity === undefined ||
@@ -354,11 +385,10 @@ exports.updateMaterialStatus = async (req, res) => {
           });
         }
 
-        if (!Number.isFinite(requestedQuantity) || qty > requestedQuantity) {
+        if (qty > maximumApprovedQuantity) {
           return res.status(400).json({
             success: false,
-            message:
-              "Approved quantity cannot exceed the originally requested quantity.",
+            message: `Approved quantity cannot exceed Maintenance Manager approved quantity (${maximumApprovedQuantity}).`,
           });
         }
 
@@ -409,6 +439,7 @@ exports.updateMaterialStatus = async (req, res) => {
         {
           _id: request._id,
           __v: version,
+          managerApprovalStatus: "APPROVED",
         },
         {
           $set: {

@@ -77,7 +77,22 @@ function isManager(req) {
 function isTechnician(req) {
   return upper(req.user?.role) === TECHNICIAN;
 }
+function isAssignedTechnician(complaint, technicianId) {
+  const id = String(technicianId || "");
 
+  if (!id || !complaint) return false;
+
+  const assignedIds = [
+    complaint.assignedTo,
+    ...(Array.isArray(complaint.assignedTechnicians)
+      ? complaint.assignedTechnicians
+      : []),
+  ]
+    .filter(Boolean)
+    .map((worker) => String(worker?._id || worker));
+
+  return assignedIds.includes(id);
+}
 function validQuantity(value) {
   const quantity = Number(value);
 
@@ -170,7 +185,9 @@ function populateRequests(query) {
 
 exports.getAllMaterialRequests = async (req, res) => {
   try {
-    const filter = {};
+    const filter = {
+      managerApprovalStatus: "APPROVED",
+    };
 
     if (upper(req.user?.role) === "STORE_MANAGER") {
       Object.assign(filter, managerApprovedFilter());
@@ -211,7 +228,10 @@ exports.getMyMaterialRequests = async (req, res) => {
     }
 
     const complaints = await Complaint.find({
-      assignedTo: technicianId,
+      $or: [
+        { assignedTo: technicianId },
+        { assignedTechnicians: technicianId },
+      ],
     })
       .select("_id")
       .lean();
@@ -259,7 +279,7 @@ exports.getComplaintMaterialRequests = async (req, res) => {
     }
 
     const complaint = await Complaint.findById(complaintId)
-      .select("_id assignedTo")
+      .select("_id assignedTo assignedTechnicians")
       .lean();
 
     if (!complaint) {
@@ -271,7 +291,7 @@ exports.getComplaintMaterialRequests = async (req, res) => {
 
       if (
         !validId(technicianId) ||
-        String(complaint.assignedTo || "") !== String(technicianId)
+        !isAssignedTechnician(complaint, technicianId)
       ) {
         return fail(
           res,
@@ -411,7 +431,7 @@ exports.createMaterialRequest = async (req, res) => {
     }
 
     if (isTechnician(req)) {
-      if (String(complaint.assignedTo || "") !== String(requesterId)) {
+      if (!isAssignedTechnician(complaint, requesterId)) {
         return fail(
           res,
           403,
@@ -475,7 +495,9 @@ exports.createMaterialRequest = async (req, res) => {
       complaint: complaint._id,
       jobCard: null,
 
-      assignedWorker: complaint.assignedTo || null,
+      assignedWorker: isTechnician(req)
+        ? requesterId
+        : complaint.assignedTo || null,
 
       requestedBy: requesterId,
       requestSource: source,
