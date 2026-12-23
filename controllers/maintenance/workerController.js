@@ -983,11 +983,22 @@ exports.assignWorker = async (req, res) => {
         );
       }
 
-      if (upper(technician.department) !== upper(master.categoryName)) {
+      // ======================================
+      // MIXED-CATEGORY TECHNICIAN ASSIGNMENT
+      // ======================================
+
+      // Complaint category and Technician department
+      // are allowed to be different.
+
+      // Validate Technician's own department.
+
+      const technicianCategory = await activeCategory(technician.department);
+
+      if (!technicianCategory) {
         return fail(
           res,
           409,
-          `Category mismatch for '${technician.name}': complaint '${master.categoryName}' vs Technician '${technician.department}'`,
+          `Technician '${technician.name}' does not belong to an active Maintenance category`,
         );
       }
 
@@ -1185,13 +1196,13 @@ exports.assignWorker = async (req, res) => {
 
         name: lead.name,
 
+        department: lead.department || "",
+
         availability: duties[0].availability,
 
         canStartNow: duties[0].canStartNow,
       },
-
       // New response: whole team.
-
       technicians: technicians.map((technician, index) => ({
         _id: technician._id,
 
@@ -1200,6 +1211,8 @@ exports.assignWorker = async (req, res) => {
         technicianId: technician.technicianId || "",
 
         employeeId: technician.employeeId || "",
+
+        department: technician.department || "",
 
         isLead: index === 0,
 

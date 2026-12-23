@@ -473,8 +473,14 @@ exports.markWorkDone = async (req, res) => {
     // ALL TECHNICIANS COMPLETED WORK
     // ======================================
 
+    const currentTeamIds = teamIdsOf(saved);
+
+    const currentTeamSet = new Set(currentTeamIds);
+
     const completedEntries = (saved.technicianWorkProgress || []).filter(
-      (entry) => Number(entry.round || 0) === round,
+      (entry) =>
+        Number(entry.round || 0) === round &&
+        currentTeamSet.has(getId(entry.technician)),
     );
 
     // Combined summary for legacy views.
@@ -504,7 +510,26 @@ exports.markWorkDone = async (req, res) => {
 
         technicianWorkRound: round === 0 ? { $in: [null, 0] } : round,
 
-        $and: teamIds.map((id) => ({
+        // Ensure Team Lead has not changed.
+
+        assignedTo: saved.assignedTo || null,
+
+        // Ensure assigned team has not changed.
+
+        ...(saved.assignedTechnicians?.length
+          ? {
+              assignedTechnicians: saved.assignedTechnicians,
+            }
+          : {
+              "assignedTechnicians.0": {
+                $exists: false,
+              },
+            }),
+
+        // Every currently assigned Technician
+        // must complete work in this round.
+
+        $and: currentTeamIds.map((id) => ({
           technicianWorkProgress: {
             $elemMatch: {
               technician: new mongoose.Types.ObjectId(id),
@@ -535,6 +560,7 @@ exports.markWorkDone = async (req, res) => {
       },
       {
         new: true,
+
         runValidators: true,
       },
     );
