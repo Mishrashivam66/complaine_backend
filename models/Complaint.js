@@ -262,6 +262,20 @@ const complaintSchema = new mongoose.Schema(
       default: null,
     },
 
+    // ==========================================
+    // MULTI-TECHNICIAN ASSIGNMENT
+    // ==========================================
+
+    assignedTechnicians: {
+      type: [
+        {
+          type: mongoose.Schema.Types.ObjectId,
+          ref: "User",
+        },
+      ],
+      default: [],
+    },
+
     assignedBy: {
       type: mongoose.Schema.Types.ObjectId,
       ref: "User",
@@ -540,6 +554,9 @@ const complaintSchema = new mongoose.Schema(
   },
 );
 
+complaintSchema.index({
+  assignedTechnicians: 1,
+});
 // =============================================
 // EXPORT COMPLAINT MODEL
 // =============================================

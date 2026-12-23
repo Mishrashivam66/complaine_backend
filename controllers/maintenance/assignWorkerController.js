@@ -3,18 +3,13 @@
 const mongoose = require("mongoose");
 
 const Complaint = require("../../models/Complaint");
-
 const sendNotification = require("../../utils/sendNotification");
-
 const workerController = require("./workerController");
 
 // ==========================================
-// SHARED TECHNICIAN ASSIGNMENT LOGIC
+// SHARED ASSIGNMENT LOGIC
+// SINGLE & MULTIPLE TECHNICIANS
 // ==========================================
-
-// Old assignment routes remain functional.
-// Both paths now use the same validation,
-// role checking and shift availability.
 
 exports.getComplaintsForAssignment =
   workerController.getComplaintsForAssignment;
@@ -25,7 +20,7 @@ exports.assignWorker = workerController.assignWorker;
 
 // ==========================================
 // MATERIAL DECISION
-// LEGACY ROUTE COMPATIBILITY
+// SUPPORTS ALL ASSIGNED TECHNICIANS
 // ==========================================
 
 exports.updateMaterialDecision = async (req, res) => {
@@ -48,10 +43,9 @@ exports.updateMaterialDecision = async (req, res) => {
       });
     }
 
-    const complaint = await Complaint.findById(complaintId).populate(
-      "assignedTo",
-      "name phone department",
-    );
+    const complaint = await Complaint.findById(complaintId)
+      .populate("assignedTo", "name phone department")
+      .populate("assignedTechnicians", "name phone department");
 
     if (!complaint) {
       return res.status(404).json({
@@ -69,39 +63,62 @@ exports.updateMaterialDecision = async (req, res) => {
       });
     }
 
-    // The new flow allows material decisions
-    // before Technician assignment.
+    // Material decision can be updated
+    // even before technician assignment.
 
     complaint.materialDecision = decision;
-
     complaint.materialRequired = decision === "REQUIRED";
 
     await complaint.save();
 
-    // Notify assigned Technician if present.
+    // ======================================
+    // COLLECT UNIQUE TEAM MEMBERS
+    // ======================================
 
-    if (complaint.assignedTo?._id) {
-      try {
-        await sendNotification({
-          receiver: complaint.assignedTo._id,
-          sender: req.user._id,
+    const recipientIds = [
+      complaint.assignedTo?._id || complaint.assignedTo,
 
-          title:
-            decision === "REQUIRED"
-              ? "Material Required"
-              : "No Material Required",
+      ...(complaint.assignedTechnicians || []).map(
+        (worker) => worker?._id || worker,
+      ),
+    ]
+      .filter(Boolean)
+      .map(String);
 
-          message: `Material decision updated for complaint ${complaint.complaintId}.`,
+    const recipients = [...new Set(recipientIds)];
 
-          type: decision === "REQUIRED" ? "MATERIAL" : "STATUS_UPDATE",
+    // ======================================
+    // SEND NOTIFICATIONS TO ENTIRE TEAM
+    // ======================================
 
-          relatedComplaint: complaint._id,
-          actionUrl: "/technician/dashboard",
-        });
-      } catch (error) {
-        console.error("MATERIAL NOTIFICATION ERROR:", error.message);
-      }
-    }
+    await Promise.allSettled(
+      recipients.map(async (receiver) => {
+        try {
+          await sendNotification({
+            receiver,
+
+            sender: req.user?._id || req.user?.id,
+
+            title:
+              decision === "REQUIRED"
+                ? "Material Required"
+                : "No Material Required",
+
+            message:
+              `Material decision updated for complaint ` +
+              `${complaint.complaintId}.`,
+
+            type: decision === "REQUIRED" ? "MATERIAL" : "STATUS_UPDATE",
+
+            relatedComplaint: complaint._id,
+
+            actionUrl: "/technician/dashboard",
+          });
+        } catch (error) {
+          console.error("MATERIAL NOTIFICATION ERROR:", error);
+        }
+      }),
+    );
 
     return res.json({
       success: true,

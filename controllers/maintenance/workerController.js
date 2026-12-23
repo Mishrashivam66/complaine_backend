@@ -48,7 +48,6 @@ function outputUser(user) {
     _id: user._id,
 
     technicianId: user.technicianId || "",
-
     employeeId: user.employeeId || "",
 
     name: user.name,
@@ -75,23 +74,11 @@ function outputUser(user) {
 // Format:
 // TECH-000001
 // TECH-000002
-//
-// This counter is shared by all backend
-// instances through MongoDB.
-//
-// The existing User._id is never changed.
-//
-// Existing TECH IDs are checked before
-// creating a new Technician ID.
 
 async function generateTechnicianId() {
   const counters = mongoose.connection.db.collection("counters");
 
   const users = mongoose.connection.db.collection(User.collection.name);
-
-  // Check existing TECH IDs before advancing
-  // the counter. This also supports a database
-  // that already contains Technician IDs.
 
   const existingIds = await users
     .find(
@@ -120,9 +107,6 @@ async function generateTechnicianId() {
     }
   }
 
-  // Initialize the counter only if missing.
-  // Existing counters are never reset here.
-
   await counters.updateOne(
     {
       _id: TECH_COUNTER_ID,
@@ -136,8 +120,6 @@ async function generateTechnicianId() {
       upsert: true,
     },
   );
-
-  // Atomic increment.
 
   for (let attempt = 0; attempt < 10; attempt++) {
     const result = await counters.findOneAndUpdate(
@@ -154,10 +136,6 @@ async function generateTechnicianId() {
       },
     );
 
-    // Compatible with native MongoDB driver
-    // versions returning either a document
-    // or { value: document }.
-
     const counter = result?.value || result;
 
     const sequence = Number(counter?.sequence);
@@ -167,10 +145,6 @@ async function generateTechnicianId() {
     }
 
     const technicianId = `TECH-${String(sequence).padStart(6, "0")}`;
-
-    // Defensive existence check.
-    // The unique DB index remains the
-    // final protection against duplicates.
 
     const exists = await User.exists({
       technicianId,
@@ -220,7 +194,7 @@ const SHIFT_WINDOWS = {
 };
 
 // ==========================================
-// IST TIME
+// IST TIME HELPERS
 // ==========================================
 
 function istMinutes(date = new Date()) {
@@ -274,9 +248,8 @@ function availabilityOf(worker) {
           ? "BUSY"
           : "AVAILABLE",
 
-    // Preserve existing policy:
-    // Off-duty scheduling is allowed.
-    // Offline/leave/archived blocked.
+    // Existing scheduling policy preserved.
+    // Offline / on-leave technicians blocked.
 
     canScheduleAssignment: canWork,
     canAssignNow: canWork,
@@ -284,8 +257,30 @@ function availabilityOf(worker) {
   };
 }
 
+// ==========================================
+// MULTI-TECHNICIAN MEMBERSHIP FILTER
+// ==========================================
+
+// Supports both old single-assignment
+// complaints and new team assignments.
+
+const assignmentMemberFilter = (technicianId) => ({
+  $or: [
+    {
+      assignedTo: technicianId,
+    },
+    {
+      assignedTechnicians: technicianId,
+    },
+  ],
+});
+
+// ==========================================
+// OPEN ASSIGNED COMPLAINTS
+// ==========================================
+
 const openAssignedFilter = (technicianId) => ({
-  assignedTo: technicianId,
+  ...assignmentMemberFilter(technicianId),
 
   status: {
     $nin: CLOSED_STATUSES,
@@ -339,7 +334,7 @@ async function findTechnician(id) {
 }
 
 // ==========================================
-// SAFE NOTIFICATION
+// SAFE NOTIFICATIONS
 // ==========================================
 
 async function notifySafely(data) {
@@ -360,6 +355,10 @@ exports.getComplaintsForAssignment = async (_req, res) => {
       .populate("createdBy", "name email phone")
       .populate(
         "assignedTo",
+        "name email phone department shift technicianId employeeId",
+      )
+      .populate(
+        "assignedTechnicians",
         "name email phone department shift technicianId employeeId",
       )
       .sort({
@@ -502,12 +501,11 @@ exports.createWorker = async (req, res) => {
       return fail(res, 409, "Technician mobile number already registered");
     }
 
-    // Generate the permanent Technician ID.
-    // Never derive identity from a name.
+    // Generate a permanent Technician ID.
 
     const technicianId = await generateTechnicianId();
 
-    // User.js hashes the password.
+    // Password hashing handled by User model.
 
     const technician = await User.create({
       name: cleanName,
@@ -591,7 +589,9 @@ exports.activateLegacyTechnicianLogin = async (req, res) => {
 
     const worker = await User.findOne({
       _id: req.params.id,
+
       role: "WORKER",
+
       isDeleted: {
         $ne: true,
       },
@@ -603,6 +603,7 @@ exports.activateLegacyTechnicianLogin = async (req, res) => {
 
     const existingEmail = await User.exists({
       email,
+
       _id: {
         $ne: worker._id,
       },
@@ -612,7 +613,7 @@ exports.activateLegacyTechnicianLogin = async (req, res) => {
       return fail(res, 409, "Email is already in use");
     }
 
-    // Keep the existing MongoDB User ID.
+    // Preserve existing MongoDB User ID.
 
     worker.email = email;
     worker.password = password;
@@ -622,8 +623,6 @@ exports.activateLegacyTechnicianLogin = async (req, res) => {
     worker.isApproved = true;
 
     worker.designation = "Maintenance Technician";
-
-    // Assign a readable ID only if missing.
 
     if (!worker.technicianId) {
       worker.technicianId = await generateTechnicianId();
@@ -663,6 +662,8 @@ exports.updateWorker = async (req, res) => {
 
     const { name, phone, category, department, shift } = req.body || {};
 
+    // NAME
+
     if (name !== undefined) {
       if (!String(name).trim()) {
         return fail(res, 400, "Name cannot be empty");
@@ -670,6 +671,8 @@ exports.updateWorker = async (req, res) => {
 
       technician.name = String(name).trim();
     }
+
+    // PHONE
 
     if (phone !== undefined) {
       const cleanPhone = String(phone).replace(/\s/g, "");
@@ -701,6 +704,8 @@ exports.updateWorker = async (req, res) => {
       technician.phone = cleanPhone;
     }
 
+    // CATEGORY / DEPARTMENT
+
     if (category !== undefined || department !== undefined) {
       const master = await activeCategory(category ?? department);
 
@@ -725,6 +730,8 @@ exports.updateWorker = async (req, res) => {
       technician.department = master.categoryName;
     }
 
+    // SHIFT
+
     if (shift !== undefined) {
       if (!SHIFTS.includes(shift)) {
         return fail(res, 400, "Invalid shift");
@@ -733,7 +740,7 @@ exports.updateWorker = async (req, res) => {
       technician.shift = shift;
     }
 
-    // Do not change the existing User._id
+    // Do not modify User._id
     // or permanent technicianId.
 
     await technician.save();
@@ -846,49 +853,84 @@ exports.deleteWorker = async (req, res) => {
 };
 
 // ==========================================
-// ASSIGN EXISTING TECHNICIAN
-//
-// Assignment is scheduling.
-// It does not create a new User.
+// ASSIGN EXISTING TECHNICIANS
+// SINGLE + MULTIPLE SUPPORT
 // ==========================================
 
 exports.assignWorker = async (req, res) => {
   try {
-    const { complaintId, workerId } = req.body || {};
+    const { complaintId, workerId, workerIds } = req.body || {};
 
-    if (!validId(complaintId) || !validId(workerId)) {
-      return fail(res, 400, "Valid Complaint ID and Technician ID required");
+    // ======================================
+    // VALIDATE COMPLAINT ID
+    // ======================================
+
+    if (!validId(complaintId)) {
+      return fail(res, 400, "Valid Complaint ID required");
     }
 
-    const [complaint, technician] = await Promise.all([
-      Complaint.findById(complaintId).populate("createdBy", "name phone email"),
+    // ======================================
+    // BACKWARD COMPATIBILITY
+    // ======================================
 
-      findTechnician(workerId),
-    ]);
+    // Old format:
+    // { complaintId, workerId }
+    //
+    // New format:
+    // { complaintId, workerIds: [id1, id2] }
+
+    if (workerIds !== undefined && !Array.isArray(workerIds)) {
+      return fail(res, 400, "workerIds must be an array");
+    }
+
+    const requestedIds = workerIds !== undefined ? workerIds : [workerId];
+
+    if (!requestedIds.length || requestedIds.some((id) => !validId(id))) {
+      return fail(res, 400, "Select at least one valid Technician");
+    }
+
+    const uniqueIds = [
+      ...new Set(requestedIds.map((id) => String(id).toLowerCase())),
+    ];
+
+    if (uniqueIds.length !== requestedIds.length) {
+      return fail(res, 400, "Duplicate Technician IDs are not allowed");
+    }
+
+    // ======================================
+    // FIND COMPLAINT
+    // ======================================
+
+    const complaint = await Complaint.findById(complaintId).populate(
+      "createdBy",
+      "name phone email",
+    );
 
     if (!complaint) {
       return fail(res, 404, "Complaint not found");
     }
 
-    if (!technician) {
-      return fail(res, 404, "Technician not found");
-    }
+    const existingTeam = complaint.assignedTechnicians || [];
 
-    if (technician.role !== "TECHNICIAN") {
+    if (
+      complaint.assignedTo ||
+      complaint.workerAssigned === true ||
+      existingTeam.length > 0
+    ) {
       return fail(
         res,
         409,
-        "Upgrade legacy Worker to secure Technician login before assigning new jobs",
+        "Complaint already assigned; use reassignment flow",
       );
-    }
-
-    if (complaint.assignedTo || complaint.workerAssigned === true) {
-      return fail(res, 409, "Complaint already assigned");
     }
 
     if (!["PENDING", "REOPENED"].includes(upper(complaint.status))) {
       return fail(res, 409, "Complaint is not eligible for assignment");
     }
+
+    // ======================================
+    // CATEGORY MASTER CHECK
+    // ======================================
 
     const master = await activeCategory(complaint.category);
 
@@ -900,49 +942,112 @@ exports.assignWorker = async (req, res) => {
       );
     }
 
-    if (upper(technician.department) !== upper(master.categoryName)) {
-      return fail(
-        res,
-        409,
-        `Category mismatch: complaint '${master.categoryName}' vs Technician '${technician.department}'`,
+    // ======================================
+    // GET ALL SELECTED TECHNICIANS
+    // ======================================
+
+    const users = await User.find({
+      _id: {
+        $in: uniqueIds,
+      },
+
+      role: {
+        $in: TECH_ROLES,
+      },
+
+      isDeleted: {
+        $ne: true,
+      },
+    });
+
+    const usersById = new Map(users.map((user) => [String(user._id), user]));
+
+    const technicians = uniqueIds.map((id) => usersById.get(id));
+
+    if (technicians.some((technician) => !technician)) {
+      return fail(res, 404, "One or more Technicians were not found");
+    }
+
+    // ======================================
+    // VALIDATE EACH TECHNICIAN
+    // ======================================
+
+    const duties = [];
+
+    for (const technician of technicians) {
+      if (upper(technician.role) !== "TECHNICIAN") {
+        return fail(
+          res,
+          409,
+          `Upgrade legacy Worker '${technician.name}' to Technician before assigning jobs`,
+        );
+      }
+
+      if (upper(technician.department) !== upper(master.categoryName)) {
+        return fail(
+          res,
+          409,
+          `Category mismatch for '${technician.name}': complaint '${master.categoryName}' vs Technician '${technician.department}'`,
+        );
+      }
+
+      const duty = availabilityOf(technician);
+
+      if (!duty.canScheduleAssignment) {
+        return fail(
+          res,
+          409,
+          `Technician '${technician.name}' cannot be assigned: ${duty.availability}`,
+        );
+      }
+
+      const maxJobs = Number.isInteger(technician.maxJobs)
+        ? technician.maxJobs
+        : 10;
+
+      const openJobs = await Complaint.countDocuments(
+        openAssignedFilter(technician._id),
       );
+
+      if (openJobs >= maxJobs) {
+        return fail(
+          res,
+          409,
+          `Technician '${technician.name}' has reached maximum open jobs`,
+        );
+      }
+
+      duties.push(duty);
     }
 
-    const duty = availabilityOf(technician);
-
-    if (!duty.canScheduleAssignment) {
-      return fail(
-        res,
-        409,
-        `Technician cannot be assigned: ${duty.availability}`,
-      );
-    }
-
-    const openJobs = await Complaint.countDocuments(
-      openAssignedFilter(technician._id),
-    );
-
-    const maxJobs = Number.isInteger(technician.maxJobs)
-      ? technician.maxJobs
-      : 10;
-
-    if (openJobs >= maxJobs) {
-      return fail(res, 409, "Technician has reached maximum open jobs");
-    }
+    // ======================================
+    // SCHEMA STATUS CHECK
+    // ======================================
 
     const statuses = Complaint.schema.path("status")?.enumValues || [];
 
     if (statuses.length && !statuses.includes("ASSIGNED")) {
-      return fail(
-        res,
-        500,
-        "Complaint schema status enum is missing ASSIGNED. Add it before using scheduled assignment.",
-      );
+      return fail(res, 500, "Complaint schema status enum is missing ASSIGNED");
     }
 
     // ======================================
-    // ATOMIC ASSIGNMENT
+    // IDENTIFY TEAM LEAD
     // ======================================
+
+    const managerId = req.user?._id || req.user?.id;
+
+    const lead = technicians[0];
+
+    const now = new Date();
+
+    // ======================================
+    // ATOMIC TEAM ASSIGNMENT
+    // ======================================
+
+    // Single update:
+    // - assignedTo stores team lead
+    // - assignedTechnicians stores full team
+    // - preserves old clients
 
     const assigned = await Complaint.findOneAndUpdate(
       {
@@ -955,17 +1060,32 @@ exports.assignWorker = async (req, res) => {
         workerAssigned: {
           $ne: true,
         },
+
+        "assignedTechnicians.0": {
+          $exists: false,
+        },
       },
       {
         $set: {
-          // Existing permanent User ID.
-          assignedTo: technician._id,
+          assignedTo: lead._id,
 
-          assignedBy: req.user?._id || req.user?.id,
+          assignedTechnicians: technicians.map((technician) => technician._id),
+
+          assignedBy: managerId,
 
           workerAssigned: true,
 
           status: "ASSIGNED",
+        },
+
+        $push: {
+          statusHistory: {
+            status: "ASSIGNED",
+
+            changedBy: managerId,
+
+            changedAt: now,
+          },
         },
       },
       {
@@ -979,89 +1099,129 @@ exports.assignWorker = async (req, res) => {
     }
 
     // ======================================
-    // NOTIFICATIONS
+    // NOTIFY ALL TECHNICIANS
     // ======================================
 
-    await notifySafely({
-      receiver: technician._id,
+    await Promise.allSettled([
+      ...technicians.map((technician) =>
+        notifySafely({
+          receiver: technician._id,
 
-      sender: req.user?._id || req.user?.id,
+          sender: managerId,
 
-      title: "New Maintenance Job Assigned",
+          title: "New Maintenance Job Assigned",
 
-      message: `Complaint ${assigned.complaintId} is assigned. Start work during eligible duty.`,
+          message:
+            `Complaint ${assigned.complaintId} ` + `is assigned to your team.`,
 
-      type: "WORKER_ASSIGN",
+          type: "WORKER_ASSIGN",
 
-      relatedComplaint: assigned._id,
+          relatedComplaint: assigned._id,
 
-      actionUrl: "/technician/dashboard",
-    });
+          actionUrl: "/technician/dashboard",
+        }),
+      ),
 
-    if (complaint.createdBy?._id) {
-      await notifySafely({
-        receiver: complaint.createdBy._id,
+      // Notify complaint creator once.
 
-        sender: req.user?._id || req.user?.id,
+      ...(complaint.createdBy?._id
+        ? [
+            notifySafely({
+              receiver: complaint.createdBy._id,
 
-        title: "Technician Assigned",
+              sender: managerId,
 
-        message: `${technician.name} has been assigned complaint ${assigned.complaintId}.`,
+              title: "Technician Team Assigned",
 
-        type: "STATUS_UPDATE",
+              message:
+                `${technicians.length} Technician(s) ` +
+                `assigned to complaint ${assigned.complaintId}.`,
 
-        relatedComplaint: assigned._id,
+              type: "STATUS_UPDATE",
 
-        actionUrl: "/dashboard",
-      });
-    }
+              relatedComplaint: assigned._id,
+
+              actionUrl: "/dashboard",
+            }),
+          ]
+        : []),
+    ]);
+
+    // ======================================
+    // RESPONSE
+    // ======================================
 
     return res.json({
       success: true,
 
-      message: "Technician assigned; job scheduled for duty",
+      message: `${technicians.length} Technician(s) assigned successfully`,
 
       complaint: {
         _id: assigned._id,
 
         complaintId: assigned.complaintId,
 
-        assignedTo: technician._id,
+        assignedTo: lead._id,
 
-        status: "ASSIGNED",
+        assignedTechnicians: assigned.assignedTechnicians,
+
+        workerAssigned: true,
+
+        status: assigned.status,
 
         materialDecision: assigned.materialDecision,
 
         materialRequired: assigned.materialRequired,
       },
 
+      // Old response: lead Technician.
+
       technician: {
+        _id: lead._id,
+
+        technicianId: lead.technicianId || "",
+
+        employeeId: lead.employeeId || "",
+
+        name: lead.name,
+
+        availability: duties[0].availability,
+
+        canStartNow: duties[0].canStartNow,
+      },
+
+      // New response: whole team.
+
+      technicians: technicians.map((technician, index) => ({
         _id: technician._id,
+
+        name: technician.name,
 
         technicianId: technician.technicianId || "",
 
         employeeId: technician.employeeId || "",
 
-        name: technician.name,
+        isLead: index === 0,
 
-        availability: duty.availability,
+        availability: duties[index].availability,
 
-        canStartNow: duty.canStartNow,
-      },
+        canStartNow: duties[index].canStartNow,
+      })),
     });
   } catch (error) {
-    console.error("ASSIGN TECHNICIAN ERROR:", error);
+    console.error("ASSIGN TECHNICIANS ERROR:", error);
 
-    if (error?.name === "ValidationError") {
+    if (error?.name === "ValidationError" || error?.name === "CastError") {
       return fail(res, 400, error.message);
     }
 
-    return fail(res, 500, "Failed to assign Technician");
+    return fail(res, 500, "Failed to assign Technicians");
   }
 };
 
 // ==========================================
-// TECHNICIAN STARTS OWN ASSIGNED WORK
+// TECHNICIAN STARTS ASSIGNED WORK
+// SUPPORTS ALL TEAM MEMBERS
 // ==========================================
 
 exports.startMyWork = async (req, res) => {
@@ -1073,6 +1233,10 @@ exports.startMyWork = async (req, res) => {
     if (!validId(technicianId) || !validId(complaintId)) {
       return fail(res, 400, "Invalid Technician or Complaint ID");
     }
+
+    // ======================================
+    // VALIDATE LOGGED-IN TECHNICIAN
+    // ======================================
 
     const technician = await User.findOne({
       _id: technicianId,
@@ -1092,18 +1256,28 @@ exports.startMyWork = async (req, res) => {
       return fail(res, 403, "Active Technician account required");
     }
 
+    // ======================================
+    // CHECK TEAM MEMBERSHIP
+    // ======================================
+
     const complaint = await Complaint.findOne({
       _id: complaintId,
 
-      assignedTo: technician._id,
+      ...assignmentMemberFilter(technician._id),
     });
 
     if (!complaint) {
       return fail(res, 404, "Job not assigned to your account");
     }
 
-    if (upper(complaint.status) !== "ASSIGNED") {
-      return fail(res, 409, "Only ASSIGNED jobs can be started");
+    // ======================================
+    // VALIDATE JOB STATUS
+    // ======================================
+
+    const current = upper(complaint.status);
+
+    if (!["ASSIGNED", "IN_PROGRESS"].includes(current)) {
+      return fail(res, 409, "Only ASSIGNED or IN_PROGRESS jobs can be started");
     }
 
     const duty = availabilityOf(technician);
@@ -1112,9 +1286,39 @@ exports.startMyWork = async (req, res) => {
       return fail(
         res,
         409,
-        `Cannot start job during ${duty.availability}. Wait for your duty, or contact Maintenance Manager.`,
+        `Cannot start job during ${duty.availability}. Contact Maintenance Manager.`,
       );
     }
+
+    // ======================================
+    // TEAM WORK ALREADY STARTED
+    // ======================================
+
+    // Shared complaint status.
+    // If another member started the job,
+    // return success without changing status.
+
+    if (current === "IN_PROGRESS") {
+      return res.json({
+        success: true,
+
+        message: "Team job is already in progress",
+
+        complaint: {
+          _id: complaint._id,
+
+          complaintId: complaint.complaintId,
+
+          status: complaint.status,
+
+          startedAt: complaint.startedAt,
+        },
+      });
+    }
+
+    // ======================================
+    // START TEAM WORK
+    // ======================================
 
     const startedAt = new Date();
 
@@ -1122,7 +1326,7 @@ exports.startMyWork = async (req, res) => {
       {
         _id: complaint._id,
 
-        assignedTo: technician._id,
+        ...assignmentMemberFilter(technician._id),
 
         status: "ASSIGNED",
       },
@@ -1132,6 +1336,16 @@ exports.startMyWork = async (req, res) => {
 
           startedAt,
         },
+
+        $push: {
+          statusHistory: {
+            status: "IN_PROGRESS",
+
+            changedBy: technician._id,
+
+            changedAt: startedAt,
+          },
+        },
       },
       {
         new: true,
@@ -1140,8 +1354,36 @@ exports.startMyWork = async (req, res) => {
     );
 
     if (!started) {
+      const currentJob = await Complaint.findOne({
+        _id: complaint._id,
+
+        ...assignmentMemberFilter(technician._id),
+      });
+
+      if (upper(currentJob?.status) === "IN_PROGRESS") {
+        return res.json({
+          success: true,
+
+          message: "Team job is already in progress",
+
+          complaint: {
+            _id: currentJob._id,
+
+            complaintId: currentJob.complaintId,
+
+            status: currentJob.status,
+
+            startedAt: currentJob.startedAt,
+          },
+        });
+      }
+
       return fail(res, 409, "Job status changed; refresh and retry");
     }
+
+    // ======================================
+    // UPDATE TECHNICIAN STATUS
+    // ======================================
 
     if (technician.status === "ACTIVE") {
       await User.updateOne(
@@ -1161,7 +1403,7 @@ exports.startMyWork = async (req, res) => {
     return res.json({
       success: true,
 
-      message: "Work started successfully",
+      message: "Team work started successfully",
 
       complaint: {
         _id: started._id,
