@@ -556,6 +556,54 @@ const complaintSchema = new mongoose.Schema(
 
 complaintSchema.index({
   assignedTechnicians: 1,
+
+  // ==========================================
+  // MULTI-TECHNICIAN WORK PROGRESS
+  // ==========================================
+
+  // Initial work = round 0.
+  // Every rework starts a new round.
+  // Previous rounds remain in history.
+
+  technicianWorkRound: {
+    type: Number,
+    default: 0,
+    min: 0,
+  },
+
+  // Each Technician records Work Done separately.
+
+  technicianWorkProgress: {
+    type: [
+      {
+        technician: {
+          type: mongoose.Schema.Types.ObjectId,
+          ref: "User",
+          required: true,
+        },
+
+        round: {
+          type: Number,
+          required: true,
+          default: 0,
+        },
+
+        remarks: {
+          type: String,
+          trim: true,
+          required: true,
+          minlength: 5,
+          maxlength: 1000,
+        },
+
+        completedAt: {
+          type: Date,
+          required: true,
+        },
+      },
+    ],
+    default: [],
+  },
 });
 // =============================================
 // EXPORT COMPLAINT MODEL
