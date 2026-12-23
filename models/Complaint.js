@@ -554,24 +554,16 @@ const complaintSchema = new mongoose.Schema(
   },
 );
 
-complaintSchema.index({
-  assignedTechnicians: 1,
+// ==========================================
+// MULTI-TECHNICIAN WORK PROGRESS
+// ==========================================
 
-  // ==========================================
-  // MULTI-TECHNICIAN WORK PROGRESS
-  // ==========================================
-
-  // Initial work = round 0.
-  // Every rework starts a new round.
-  // Previous rounds remain in history.
-
+complaintSchema.add({
   technicianWorkRound: {
     type: Number,
     default: 0,
     min: 0,
   },
-
-  // Each Technician records Work Done separately.
 
   technicianWorkProgress: {
     type: [
@@ -604,6 +596,67 @@ complaintSchema.index({
     ],
     default: [],
   },
+
+  // ==========================================
+  // TECHNICIAN ASSIGNMENT HISTORY
+  // ==========================================
+
+  assignmentHistory: {
+    type: [
+      {
+        previousTeamLead: {
+          type: mongoose.Schema.Types.ObjectId,
+          ref: "User",
+          default: null,
+        },
+
+        newTeamLead: {
+          type: mongoose.Schema.Types.ObjectId,
+          ref: "User",
+          required: true,
+        },
+
+        previousTechnicians: [
+          {
+            type: mongoose.Schema.Types.ObjectId,
+            ref: "User",
+          },
+        ],
+
+        newTechnicians: [
+          {
+            type: mongoose.Schema.Types.ObjectId,
+            ref: "User",
+          },
+        ],
+
+        changedBy: {
+          type: mongoose.Schema.Types.ObjectId,
+          ref: "User",
+          required: true,
+        },
+
+        changedAt: {
+          type: Date,
+          default: Date.now,
+        },
+
+        status: {
+          type: String,
+          default: "",
+        },
+      },
+    ],
+    default: [],
+  },
+});
+
+// ==========================================
+// MULTI-TECHNICIAN INDEX
+// ==========================================
+
+complaintSchema.index({
+  assignedTechnicians: 1,
 });
 // =============================================
 // EXPORT COMPLAINT MODEL
